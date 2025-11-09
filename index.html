@@ -1,0 +1,437 @@
+<!-- Generador de Mapas PBR (Renderizado Basado en la Física) -->
+<!-- Esta aplicación convierte una textura base (Albedo) en mapas Roughness, Displacement y Normal utilizando procesamiento de píxeles en el navegador (Canvas API) y permite su descarga para motores como D5 Render. -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Mapas PBR 2K</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .map-container {
+            border: 1px solid #e5e7eb; /* Gris claro */
+            border-radius: 0.5rem;
+            overflow: hidden;
+            background-color: #f9fafb; /* Fondo sutil para mapas */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+        }
+        canvas {
+            display: block;
+            /* Forzamos el aspecto 1:1 ya que la salida es 2048x2048 (cuadrado) */
+            aspect-ratio: 1 / 1; 
+            width: 100%;
+            height: auto;
+        }
+        .download-btn {
+            @apply py-2 text-sm bg-blue-600 text-white rounded-lg transition duration-150 ease-in-out hover:bg-blue-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4 md:p-8 font-sans">
+
+    <div class="max-w-7xl mx-auto">
+        <header class="text-center mb-10 bg-white p-6 rounded-xl shadow-lg border-t-4 border-blue-600">
+            <h1 class="text-4xl font-extrabold text-gray-800">🛠️ Generador PBR de Texturas (Salida 2K)</h1>
+            <p class="mt-2 text-lg text-gray-600">Convierte tu imagen base (Albedo) en mapas Normal, Roughness y **Displacement** para usar en **D5 Render**.</p>
+        </header>
+
+        <!-- Controles de Carga y Generación -->
+        <div class="bg-white p-6 rounded-xl shadow-lg mb-8">
+            <h2 class="text-2xl font-bold text-gray-700 mb-4">Cargar Textura Base (Albedo)</h2>
+            <p class="text-sm text-gray-500 mb-4 font-semibold">Nota: La imagen de entrada será escalada automáticamente a 2048x2048 píxeles para el procesamiento PBR.</p>
+            <input type="file" id="textureInput" accept="image/*" class="w-full text-sm text-gray-500
+                file:mr-4 file:py-2 file:px-4
+                file:rounded-full file:border-0
+                file:text-sm file:font-semibold
+                file:bg-blue-50 file:text-blue-700
+                hover:file:bg-blue-100
+                cursor-pointer
+            ">
+            <button id="generateButton" disabled class="mt-4 w-full py-3 px-6 bg-green-500 text-white font-bold rounded-xl shadow-md transition duration-150 ease-in-out hover:bg-green-600 disabled:bg-gray-400 disabled:cursor-not-allowed">
+                Generar Mapas PBR
+            </button>
+        </div>
+
+        <!-- Contenedor de Mapas -->
+        <div id="mapsContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+
+            <!-- Mapa Albedo (Original) -->
+            <div class="map-container">
+                <h3 class="text-center font-bold py-3 bg-blue-50 text-blue-800">1. Albedo (Original 2K)</h3>
+                <canvas id="albedoCanvas"></canvas>
+                <p id="albedoText" class="text-center p-2 text-sm text-gray-500">Sube una imagen para comenzar.</p>
+                <div class="p-3 bg-gray-50 text-center">
+                    <button id="downloadAlbedo" disabled class="download-btn w-3/4">Descargar Albedo.png</button>
+                </div>
+            </div>
+
+            <!-- Mapa Normal -->
+            <div class="map-container">
+                <h3 class="text-center font-bold py-3 bg-indigo-50 text-indigo-800">2. Normal Map (Simulado 2K)</h3>
+                <canvas id="normalCanvas"></canvas>
+                <p id="normalText" class="text-center p-2 text-sm text-gray-500">Muestra la dirección de la superficie.</p>
+                <div class="p-3 bg-gray-50 text-center">
+                    <button id="downloadNormal" disabled class="download-btn w-3/4">Descargar Normal.png</button>
+                </div>
+            </div>
+
+            <!-- Mapa Roughness (Aspereza) -->
+            <div class="map-container">
+                <h3 class="text-center font-bold py-3 bg-orange-50 text-orange-800">3. Roughness Map (Simulado 2K)</h3>
+                <canvas id="roughnessCanvas"></canvas>
+                <p id="roughnessText" class="text-center p-2 text-sm text-gray-500">El blanco es rugoso, el negro es suave/brillante.</p>
+                <div class="p-3 bg-gray-50 text-center">
+                    <button id="downloadRoughness" disabled class="download-btn w-3/4">Descargar Roughness.png</button>
+                </div>
+            </div>
+
+            <!-- Mapa Displacement (Desplazamiento) -->
+            <div class="map-container lg:col-span-1 md:col-start-1 md:col-end-2">
+                <h3 class="text-center font-bold py-3 bg-red-50 text-red-800">4. Displacement Map (Simulado 2K)</h3>
+                <canvas id="heightCanvas"></canvas>
+                <p id="heightText" class="text-center p-2 text-sm text-gray-500">Modifica la geometría real (Blanco = Alto, Negro = Bajo).</p>
+                <div class="p-3 bg-gray-50 text-center">
+                    <!-- Usamos el ID del canvas original (heightCanvas) para evitar refactorizar mucho código JS, pero cambiamos el nombre del archivo de descarga -->
+                    <button id="downloadHeight" disabled class="download-btn w-3/4">Descargar Displacement.png</button> 
+                </div>
+            </div>
+
+            <!-- Mapa Ambient Occlusion (AO) -->
+            <div class="map-container lg:col-span-1 md:col-start-2 md:col-end-3">
+                <h3 class="text-center font-bold py-3 bg-green-50 text-green-800">5. AO Map (Simulado 2K)</h3>
+                <canvas id="aoCanvas"></canvas>
+                <p id="aoText" class="text-center p-2 text-sm text-gray-500">Sombras en grietas y esquinas.</p>
+                <div class="p-3 bg-gray-50 text-center">
+                    <button id="downloadAO" disabled class="download-btn w-3/4">Descargar AO.png</button>
+                </div>
+            </div>
+            
+        </div>
+    </div>
+
+    <!-- Contenedor de mensajes de error/info -->
+    <div id="messageBox" class="fixed bottom-4 right-4 bg-red-600 text-white p-4 rounded-lg shadow-xl hidden" role="alert">
+        <span id="messageText"></span>
+        <button onclick="document.getElementById('messageBox').classList.add('hidden')" class="ml-4 font-bold">&times;</button>
+    </div>
+
+
+    <script>
+        // Variables globales para elementos del DOM
+        const textureInput = document.getElementById('textureInput');
+        const generateButton = document.getElementById('generateButton');
+        const albedoCanvas = document.getElementById('albedoCanvas');
+        const normalCanvas = document.getElementById('normalCanvas');
+        const roughnessCanvas = document.getElementById('roughnessCanvas');
+        const heightCanvas = document.getElementById('heightCanvas'); // Mantiene el ID para el código JS, pero representa el Displacement Map
+        const aoCanvas = document.getElementById('aoCanvas');
+
+        // Constante para la resolución de salida (2K)
+        const TARGET_SIZE = 2048; 
+
+        let originalImage = null;
+        let imageDimensions = { width: 0, height: 0 }; // Dimensiones del canvas de procesamiento (ahora 2K)
+        
+        // Función para mostrar mensajes de información o error
+        function showMessage(text, isError = true) {
+            const messageBox = document.getElementById('messageBox');
+            const messageText = document.getElementById('messageText');
+            messageText.textContent = text;
+            messageBox.className = `fixed bottom-4 right-4 text-white p-4 rounded-lg shadow-xl`;
+            messageBox.classList.remove('hidden');
+            messageBox.classList.add(isError ? 'bg-red-600' : 'bg-blue-600');
+            setTimeout(() => {
+                messageBox.classList.add('hidden');
+            }, 5000);
+        }
+
+        // Habilita o deshabilita todos los botones de descarga
+        function toggleDownloadButtons(enable) {
+            const downloadButtons = document.querySelectorAll('.download-btn');
+            downloadButtons.forEach(btn => {
+                btn.disabled = !enable;
+            });
+        }
+
+        // Función para manejar la descarga de un canvas como archivo PNG
+        function downloadMap(canvasId, defaultName) {
+            const canvas = document.getElementById(canvasId);
+            try {
+                // Verificación de tamaño antes de descargar
+                if (canvas.width !== TARGET_SIZE || canvas.height !== TARGET_SIZE) {
+                    showMessage(`El canvas no tiene la resolución esperada de 2K. Genera los mapas primero.`, true);
+                    return;
+                }
+
+                // Convertir el canvas a Data URL (PNG)
+                const dataURL = canvas.toDataURL('image/png');
+                
+                // Crear un enlace temporal para forzar la descarga
+                const link = document.createElement('a');
+                link.href = dataURL;
+                // El nombre del archivo se pasa como argumento, asegurando que el Displacement Map se llame correctamente
+                link.download = defaultName; 
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+
+                showMessage(`Descargando ${defaultName}...`, false);
+
+            } catch (e) {
+                console.error("Error al descargar el mapa:", e);
+                showMessage("Error al intentar descargar la imagen. Asegúrate de que el canvas no esté vacío.", true);
+            }
+        }
+
+
+        // Convierte RGB a valor de luminancia (escala de grises)
+        function toGrayscale(r, g, b) {
+            // Fórmula estándar de luminancia (percepción humana de brillo)
+            return (r * 0.299 + g * 0.587 + b * 0.114);
+        }
+
+        // Genera el Mapa de Altura/Desplazamiento (Height Map / Displacement Map)
+        // Simplificación: Basado en la escala de grises del Albedo.
+        function generateHeightMap(sourceCtx, destCanvas) {
+            const width = imageDimensions.width;
+            const height = imageDimensions.height;
+
+            destCanvas.width = width;
+            destCanvas.height = height;
+            const destCtx = destCanvas.getContext('2d');
+
+            // Leer la imagen ya escalada en el Albedo Canvas
+            const imageData = sourceCtx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+
+            for (let i = 0; i < data.length; i += 4) {
+                const gray = toGrayscale(data[i], data[i + 1], data[i + 2]);
+                data[i] = gray;     // R
+                data[i + 1] = gray; // G
+                data[i + 2] = gray; // B
+                // Alpha (data[i + 3]) se mantiene
+            }
+
+            destCtx.putImageData(imageData, 0, 0);
+            return imageData; // Devolvemos el mapa de altura para usarlo en el Normal Map
+        }
+
+        // Genera el Mapa de Aspereza (Roughness Map)
+        // Simplificación: Una simple inversión del Height Map (o Grayscale).
+        function generateRoughnessMap(sourceCtx, destCanvas) {
+            const width = imageDimensions.width;
+            const height = imageDimensions.height;
+
+            destCanvas.width = width;
+            destCanvas.height = height;
+            const destCtx = destCanvas.getContext('2d');
+
+            const imageData = sourceCtx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+
+            for (let i = 0; i < data.length; i += 4) {
+                const gray = toGrayscale(data[i], data[i + 1], data[i + 2]);
+                const invertedGray = 255 - gray; // El negro es brillante (suave), el blanco es rugoso
+                data[i] = invertedGray;     // R
+                data[i + 1] = invertedGray; // G
+                data[i + 2] = invertedGray; // B
+            }
+
+            destCtx.putImageData(imageData, 0, 0);
+        }
+
+        // Genera el Mapa de Oclusión Ambiental (AO Map)
+        // Simplificación: Un AO real es complejo. Aquí simplemente se oscurecen las áreas más oscuras del Height Map.
+        function generateAOMap(sourceCtx, destCanvas) {
+            const width = imageDimensions.width;
+            const height = imageDimensions.height;
+
+            destCanvas.width = width;
+            destCanvas.height = height;
+            const destCtx = destCanvas.getContext('2d');
+
+            const imageData = sourceCtx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+
+            for (let i = 0; i < data.length; i += 4) {
+                const gray = toGrayscale(data[i], data[i + 1], data[i + 2]);
+                
+                // Aplicar un ligero oscurecimiento (simulación de oclusión)
+                // Las áreas más oscuras (0) se mantendrán oscuras, las claras (255) se oscurecerán ligeramente.
+                const aoValue = Math.min(255, gray * 0.95 + 10); 
+                
+                data[i] = aoValue;     
+                data[i + 1] = aoValue; 
+                data[i + 2] = aoValue; 
+            }
+
+            destCtx.putImageData(imageData, 0, 0);
+        }
+
+
+        // Genera el Mapa Normal (Normal Map)
+        // Basado en el Displacement Map generado previamente, usando diferencias de píxeles (gradiente)
+        // Algoritmo simplificado de Height-to-Normal
+        function generateNormalMap(heightMapData, destCanvas) {
+            const width = imageDimensions.width;
+            const height = imageDimensions.height;
+            const strength = 1.0; // Intensidad de la normal, ajustable
+
+            destCanvas.width = width;
+            destCanvas.height = height;
+            const destCtx = destCanvas.getContext('2d');
+
+            const normalImageData = destCtx.createImageData(width, height);
+            const normalData = normalImageData.data;
+            const heightData = heightMapData.data;
+
+            // Función para obtener la altura (luminancia) de un píxel
+            const getHeight = (x, y) => {
+                const index = (y * width + x) * 4;
+                // Como ya es escala de grises, solo necesitamos un canal
+                return heightData[index];
+            };
+
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const index = (y * width + x) * 4;
+
+                    // Obtener la altura de los píxeles vecinos
+                    const h_x_neg = getHeight(Math.max(0, x - 1), y);
+                    const h_x_pos = getHeight(Math.min(width - 1, x + 1), y);
+                    const h_y_neg = getHeight(x, Math.max(0, y - 1));
+                    const h_y_pos = getHeight(x, Math.min(height - 1, y + 1));
+
+                    // Calcular el vector normal (diferencia de altura)
+                    // dX = -1 * (h_x_neg - h_x_pos)
+                    // dY = -1 * (h_y_neg - h_y_pos)
+                    const dX = h_x_neg - h_x_pos;
+                    const dY = h_y_neg - h_y_pos;
+
+                    // El vector normal es (dX, dY, Z), donde Z es la fuerza/fuerza Z.
+                    let z = 255.0 / strength;
+
+                    // Normalizar el vector
+                    const length = Math.sqrt(dX * dX + dY * dY + z * z);
+
+                    let normalX = dX / length;
+                    let normalY = dY / length;
+                    let normalZ = z / length;
+
+                    // Mapear el vector normal (-1.0 a 1.0) a color RGB (0 a 255)
+                    // X (Rojo) -> [0, 255]
+                    // Y (Verde) -> [0, 255]
+                    // Z (Azul) -> [128, 255] (siempre apuntando hacia afuera)
+
+                    normalData[index] = Math.round((normalX + 1.0) * 127.5);
+                    normalData[index + 1] = Math.round((normalY + 1.0) * 127.5);
+                    normalData[index + 2] = Math.round(normalZ * 255.0); // Z (Azul)
+                    normalData[index + 3] = 255; // Alpha
+                }
+            }
+
+            destCtx.putImageData(normalImageData, 0, 0);
+        }
+
+        // Función principal para iniciar el procesamiento de mapas
+        function generatePBRMaps() {
+            if (!originalImage) {
+                showMessage("Error: Primero debes cargar una imagen.");
+                return;
+            }
+
+            generateButton.disabled = true;
+            generateButton.textContent = "Generando mapas 2K... espera un momento";
+            toggleDownloadButtons(false);
+
+            try {
+                // 1. Obtener el contexto de la imagen original (Albedo)
+                const albedoCtx = albedoCanvas.getContext('2d');
+
+                // 2. Generar Mapa de Altura/Desplazamiento
+                // Se guarda el resultado para usarlo en el Normal Map
+                const heightMapData = generateHeightMap(albedoCtx, heightCanvas);
+
+                // 3. Generar Mapa de Aspereza (Roughness Map)
+                generateRoughnessMap(albedoCtx, roughnessCanvas);
+
+                // 4. Generar Mapa de Oclusión Ambiental (AO Map)
+                generateAOMap(albedoCtx, aoCanvas);
+
+                // 5. Generar Mapa Normal (Normal Map)
+                generateNormalMap(heightMapData, normalCanvas);
+                
+                showMessage("Mapas PBR 2K generados con éxito. ¡Ya puedes descargarlos!", false);
+                toggleDownloadButtons(true);
+
+            } catch (error) {
+                console.error("Error durante la generación de mapas:", error);
+                showMessage("Ocurrió un error al procesar la imagen. Verifica el formato.", true);
+            } finally {
+                generateButton.disabled = false;
+                generateButton.textContent = "Generar Mapas PBR";
+            }
+        }
+
+        // Manejador del evento de carga de archivos
+        textureInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) {
+                generateButton.disabled = true;
+                toggleDownloadButtons(false);
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    originalImage = img;
+                    
+                    // --- MODIFICACIÓN CLAVE: Escalar a 2K (2048x2048) ---
+                    const targetWidth = TARGET_SIZE;
+                    const targetHeight = TARGET_SIZE;
+                    imageDimensions = { width: targetWidth, height: targetHeight }; 
+
+                    // Dibujar la imagen en el canvas de Albedo y ajustar dimensiones
+                    [albedoCanvas, normalCanvas, roughnessCanvas, heightCanvas, aoCanvas].forEach(canvas => {
+                        canvas.width = targetWidth;
+                        canvas.height = targetHeight;
+                        // Forzamos el aspecto 1:1 ya que la salida es 2048x2048
+                        canvas.style.aspectRatio = `1 / 1`; 
+                        // Limpiar el canvas al cargar una nueva imagen
+                        canvas.getContext('2d').clearRect(0, 0, targetWidth, targetHeight);
+                    });
+
+                    const albedoCtx = albedoCanvas.getContext('2d');
+                    // Dibujar la imagen original escalada al tamaño de 2K
+                    albedoCtx.drawImage(img, 0, 0, targetWidth, targetHeight);
+                    
+                    document.getElementById('albedoText').textContent = `Tamaño de salida: ${targetWidth}x${targetHeight} px (Escalado)`;
+                    generateButton.disabled = false;
+                    toggleDownloadButtons(false);
+                    showMessage("Imagen cargada y escalada a 2K. Presiona Generar Mapas PBR.", false);
+                };
+                img.onerror = () => {
+                    showMessage("Error al cargar la imagen. Asegúrate de que es un formato válido.", true);
+                    generateButton.disabled = true;
+                    toggleDownloadButtons(false);
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Eventos de los botones de descarga
+        document.getElementById('downloadAlbedo').addEventListener('click', () => downloadMap('albedoCanvas', 'texture_albedo_2k.png'));
+        document.getElementById('downloadNormal').addEventListener('click', () => downloadMap('normalCanvas', 'texture_normal_2k.png'));
+        document.getElementById('downloadRoughness').addEventListener('click', () => downloadMap('roughnessCanvas', 'texture_roughness_2k.png'));
+        // MODIFICACIÓN: Cambiamos el nombre de descarga a Displacement.png
+        document.getElementById('downloadHeight').addEventListener('click', () => downloadMap('heightCanvas', 'texture_displacement_2k.png'));
+        document.getElementById('downloadAO').addEventListener('click', () => downloadMap('aoCanvas', 'texture_ao_2k.png'));
+
+        // Evento del botón de generar
+        generateButton.addEventListener('click', generatePBRMaps);
+    </script>
+</body>
+</html>
